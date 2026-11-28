@@ -7,6 +7,7 @@ import { fetchJinaText } from "./sources/jina.js";
 import { fetchLinkedInJob } from "./sources/linkedin.js";
 import { fetchTeamtailorJob } from "./sources/teamtailor.js";
 import { fetchAshbyJob } from "./sources/ashby.js";
+import { fetchSmartRecruitersJob } from "./sources/smartrecruiters.js";
 import { fetchHimalayasJob } from "./sources/himalayas.js";
 import { fetchTelegramJob } from "./sources/telegram.js";
 import {
@@ -87,6 +88,7 @@ function buildSuccessResult(
     salary: fields.salary,
     location: fields.location,
     jobDescription: fields.jobDescription,
+    ...(fields.workMode ? { workMode: fields.workMode } : {}),
     ...(fields.applicationQuestions?.length ? { applicationQuestions: fields.applicationQuestions } : {}),
     warnings: [...new Set(origin.browser ? ["Jina rendered the vacancy in a browser.", ...warnings] : warnings)],
   };
@@ -165,6 +167,13 @@ function buildAttempts(url: string, signal?: AbortSignal): ParseAttempt[] {
     attempts.push({
       source: "ashby",
       run: () => fetchAshbyJob(url, signal),
+    });
+  }
+
+  if (specificSource === "smartrecruiters") {
+    attempts.push({
+      source: "smartrecruiters",
+      run: () => fetchSmartRecruitersJob(url, signal),
     });
   }
 

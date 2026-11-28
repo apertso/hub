@@ -10,6 +10,7 @@ import {
   isVacancyTextTooShort,
 } from "../utils/text.js";
 import { parseLeverJobTarget } from "../utils/url.js";
+import { workModeFromWorkplaceType } from "../utils/work-mode.js";
 
 const FETCH_TIMEOUT_MS = 15_000;
 
@@ -154,6 +155,7 @@ export async function fetchLeverJob(url: string, signal?: AbortSignal): Promise<
   }
 
   const companyName = companyNameFromSiteSlug(target.site) || extractCompanyFromText(text);
+  const workMode = workModeFromWorkplaceType(readString(payload, "workplaceType"));
 
   return {
     companyName,
@@ -161,6 +163,7 @@ export async function fetchLeverJob(url: string, signal?: AbortSignal): Promise<
     salary: readSalary(payload) || extractSalaryFromText(text),
     location: readLocation(payload) || extractLocationFromText(text),
     jobDescription: text,
+    ...(workMode ? { workMode } : {}),
     warnings: [],
   };
 }

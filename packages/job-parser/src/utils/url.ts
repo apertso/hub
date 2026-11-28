@@ -16,6 +16,11 @@ export type AshbyJobTarget = {
   jobId: string;
 };
 
+export type SmartRecruitersJobTarget = {
+  company: string;
+  postingId: string;
+};
+
 function isLinkedInHost(hostname: string): boolean {
   const normalized = hostname.toLowerCase();
   return normalized === "linkedin.com" || normalized.endsWith(".linkedin.com");
@@ -148,6 +153,26 @@ export function parseAshbyJobTarget(url: string): AshbyJobTarget | null {
     }
 
     return { boardToken, jobId };
+  } catch {
+    return null;
+  }
+}
+
+/** Posting pages look like jobs.smartrecruiters.com/{company}/{postingId}-{slug}. */
+export function parseSmartRecruitersJobTarget(url: string): SmartRecruitersJobTarget | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.toLowerCase() !== "jobs.smartrecruiters.com") {
+      return null;
+    }
+
+    const [company, posting] = parsed.pathname.split("/").filter(Boolean);
+    const postingId = posting?.match(/^(\d+)(?:-|$)/)?.[1];
+    if (!company || !postingId || company.toLowerCase() === "oneclick-ui") {
+      return null;
+    }
+
+    return { company, postingId };
   } catch {
     return null;
   }
@@ -343,6 +368,10 @@ export function detectSpecificSource(url: string): Exclude<JobParseSource, "jina
 
   if (parseAshbyJobTarget(url)) {
     return "ashby";
+  }
+
+  if (parseSmartRecruitersJobTarget(url)) {
+    return "smartrecruiters";
   }
 
   if (parseHimalayasJobTarget(url)) {

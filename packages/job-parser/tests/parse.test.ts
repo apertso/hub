@@ -2,7 +2,16 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initializeJobParser, isJobParseSource, JOB_PARSE_SOURCES, parseJob } from "../src/index.js";
 import { resetJobParserForTests } from "../src/parse.js";
-import { detectSpecificSource, isAshbyUrl, isHhUrl, isLeverUrl, isTeamtailorUrl, parseHimalayasJobTarget, parseTelegramMessageTarget } from "../src/utils/url.js";
+import {
+  detectSpecificSource,
+  isAshbyUrl,
+  isHhUrl,
+  isLeverUrl,
+  isTeamtailorUrl,
+  parseHimalayasJobTarget,
+  parseSmartRecruitersJobTarget,
+  parseTelegramMessageTarget,
+} from "../src/utils/url.js";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const LINKEDIN_URL = "https://www.linkedin.com/jobs/view/4402429247/";
@@ -17,6 +26,34 @@ const HIMALAYAS_JOB = JSON.parse(
   readFileSync(new URL("./fixtures/himalayas-elvoro.json", import.meta.url), "utf8"),
 ) as Record<string, unknown>;
 const ASHBY_URL = "https://jobs.ashbyhq.com/improbable/f5e52200-8498-4f73-bbcb-5452a34dfa82";
+const SMARTRECRUITERS_URL = "https://jobs.smartrecruiters.com/NielsenIQ/744000157527725-full-stack-software-engineer";
+const SMARTRECRUITERS_API_URL = "https://api.smartrecruiters.com/v1/companies/NielsenIQ/postings/744000157527725";
+
+function smartRecruitersPosting(flags: Record<string, unknown>) {
+  return {
+    id: "744000157527725",
+    name: "Full Stack Software Engineer",
+    company: { identifier: "NielsenIQ", name: "NielsenIQ" },
+    location: { city: "Madrid", region: "M", country: "es", fullLocation: "Madrid, M, Spain", ...flags },
+    compensation: { min: 55000, max: 60000, currency: "EUR", period: "YEARLY" },
+    jobAd: {
+      sections: {
+        companyDescription: {
+          title: "Company Description",
+          text: "<p>NIQ Cadence helps brands decide how to spend their marketing budget across channels and markets.</p>",
+        },
+        jobDescription: {
+          title: "Job Description",
+          text: "<ul><li>Deliver each feature end to end, from the design to Angular screens and FastAPI endpoints.</li></ul>",
+        },
+        qualifications: {
+          title: "Qualifications",
+          text: "<ul><li>5 or more years of professional software development with TypeScript and Python.</li></ul>",
+        },
+      },
+    },
+  };
+}
 
 const LONG_DESCRIPTION = [
   "About the job",
@@ -269,6 +306,7 @@ describe("parseJob", () => {
       "lever",
       "teamtailor",
       "ashby",
+      "smartrecruiters",
       "himalayas",
       "telegram",
       "jina",
@@ -277,6 +315,7 @@ describe("parseJob", () => {
     expect(isJobParseSource("lever")).toBe(true);
     expect(isJobParseSource("teamtailor")).toBe(true);
     expect(isJobParseSource("ashby")).toBe(true);
+    expect(isJobParseSource("smartrecruiters")).toBe(true);
     expect(isJobParseSource("himalayas")).toBe(true);
     expect(isJobParseSource("telegram")).toBe(true);
     expect(isJobParseSource("manual")).toBe(false);
@@ -594,7 +633,33 @@ describe("parseJob", () => {
     expect(result.jobDescription).toContain("AI Agent Engineer");
     expect(result.jobDescription).toContain("What We're Looking For");
     expect(result.jobDescription).toContain("Competitive salary and company benefits");
+    expect(result.workMode).toBe("remote");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["hybrid", "hybrid"],
+    ["onsite", "onsite"],
+    ["unspecified", undefined],
+  ])("returns the Lever workplace type %s as the work mode", async (workplaceType, workMode) => {
+    const fetchMock = vi.fn(async () => okJson({
+      text: "Staff Software Engineer",
+      workplaceType,
+      categories: { location: "Krakow", allLocations: ["Krakow"] },
+      descriptionPlain: LONG_DESCRIPTION,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(LEVER_URL);
+
+    expect(result.ok).toBe(true);
+    expect(result.source).toBe("lever");
+    // Only a remote workplace type is added to the location text.
+    expect(result.location).toBe("Krakow");
+    expect(result.workMode).toBe(workMode);
+    if (!workMode) {
+      expect(result).not.toHaveProperty("workMode");
+    }
   });
 
   it("detects hh.ru and regional HH subdomains as the HH source", () => {
@@ -1110,9 +1175,147 @@ ${LONG_DESCRIPTION}`, "text/plain; charset=utf-8");
     expect(result.source).toBe("ashby");
     expect(result.companyName).toBe("Improbable");
     expect(result.jobDescription).toContain("Bolter is an AI agent platform");
+    expect(result.workMode).toBe("remote");
     // The public board API has no application form.
     expect(result).not.toHaveProperty("applicationQuestions");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["OnSite", "onsite"],
+    ["Hybrid", "hybrid"],
+  ])("returns the Ashby workplace type %s as the work mode", async (workplaceType, workMode) => {
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input).startsWith("https://jobs.ashbyhq.com/api/non-user-graphql")) {
+        return okJson({
+          data: {
+            jobPosting: {
+              id: "f5e52200-8498-4f73-bbcb-5452a34dfa82",
+              title: "Founding AI Engineer",
+              locationName: "San Francisco",
+              workplaceType,
+              descriptionHtml: `<p>${LONG_DESCRIPTION}</p>`,
+            },
+          },
+        });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(ASHBY_URL);
+
+    expect(result.ok).toBe(true);
+    expect(result.source).toBe("ashby");
+    expect(result.location).toBe("San Francisco");
+    expect(result.workMode).toBe(workMode);
+  });
+
+  it("lists Ashby secondary locations after the primary one", async () => {
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input).startsWith("https://jobs.ashbyhq.com/api/non-user-graphql")) {
+        return okJson({
+          data: {
+            jobPosting: {
+              id: "f5e52200-8498-4f73-bbcb-5452a34dfa82",
+              title: "Senior AI Engineer",
+              locationName: "Paris, France",
+              secondaryLocationNames: ["Berlin, Germany", "paris, france", "Madrid, Spain"],
+              workplaceType: "Hybrid",
+              descriptionHtml: `<p>${LONG_DESCRIPTION}</p>`,
+            },
+          },
+        });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(ASHBY_URL);
+
+    expect(result.ok).toBe(true);
+    expect(result.location).toBe("Paris, France / Berlin, Germany / Madrid, Spain");
+    expect(result.workMode).toBe("hybrid");
+  });
+
+  it("reads secondary locations and a remote workplace type from the Ashby board API", async () => {
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.startsWith("https://jobs.ashbyhq.com/api/non-user-graphql")) {
+        return okJson({ data: { jobPosting: null } });
+      }
+      if (url === "https://api.ashbyhq.com/posting-api/job-board/improbable") {
+        return okJson({
+          jobs: [{
+            id: "f5e52200-8498-4f73-bbcb-5452a34dfa82",
+            title: "Senior AI Engineer",
+            location: "Paris, France",
+            secondaryLocations: [{ location: "Berlin, Germany", address: {} }, { address: {} }],
+            workplaceType: "Remote",
+            descriptionPlain: LONG_DESCRIPTION,
+          }],
+        });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(ASHBY_URL);
+
+    expect(result.ok).toBe(true);
+    expect(result.location).toBe("Paris, France / Berlin, Germany / Remote");
+    expect(result.workMode).toBe("remote");
+  });
+
+  it("detects jobs.smartrecruiters.com posting URLs as the SmartRecruiters source", () => {
+    expect(parseSmartRecruitersJobTarget(SMARTRECRUITERS_URL)).toEqual({ company: "NielsenIQ", postingId: "744000157527725" });
+    expect(parseSmartRecruitersJobTarget("https://jobs.smartrecruiters.com/NielsenIQ/744000157527725")).toEqual({
+      company: "NielsenIQ",
+      postingId: "744000157527725",
+    });
+    expect(parseSmartRecruitersJobTarget("https://jobs.smartrecruiters.com/NielsenIQ")).toBeNull();
+    expect(parseSmartRecruitersJobTarget("https://jobs.smartrecruiters.com/oneclick-ui/company/NielsenIQ/publication/abc")).toBeNull();
+    expect(parseSmartRecruitersJobTarget("https://careers.example.com/NielsenIQ/744000157527725")).toBeNull();
+    expect(detectSpecificSource(SMARTRECRUITERS_URL)).toBe("smartrecruiters");
+  });
+
+  it("uses the SmartRecruiters posting API before generic fallbacks", async () => {
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input) === SMARTRECRUITERS_API_URL) {
+        return okJson(smartRecruitersPosting({ remote: false, hybrid: true }));
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(SMARTRECRUITERS_URL);
+
+    expect(result.ok).toBe(true);
+    expect(result.source).toBe("smartrecruiters");
+    expect(result.companyName).toBe("NielsenIQ");
+    expect(result.positionTitle).toBe("Full Stack Software Engineer");
+    expect(result.location).toBe("Madrid, M, Spain");
+    expect(result.workMode).toBe("hybrid");
+    expect(result.salary).toBe("EUR 55000 - EUR 60000 - yearly");
+    expect(result.jobDescription).toContain("Company Description");
+    expect(result.jobDescription).toContain("Deliver each feature end to end");
+    expect(result.jobDescription).toContain("5 or more years of professional software development");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ remote: true, hybrid: false }, "remote", "Madrid, M, Spain / Remote"],
+    [{ remote: false, hybrid: false }, "onsite", "Madrid, M, Spain"],
+    [{ remote: false }, undefined, "Madrid, M, Spain"],
+    [{ remote: true, hybrid: false, fullLocation: "Bulgaria, , Bulgaria" }, "remote", "Bulgaria / Remote"],
+  ])("reads the SmartRecruiters location flags %o as the work mode", async (flags, workMode, location) => {
+    vi.stubGlobal("fetch", vi.fn(async () => okJson(smartRecruitersPosting(flags))));
+
+    const result = await parseJob(SMARTRECRUITERS_URL);
+
+    expect(result.source).toBe("smartrecruiters");
+    expect(result.workMode).toBe(workMode);
+    expect(result.location).toBe(location);
   });
 
   it("falls back from Ashby to Jina and normalizes through OpenRouter", async () => {

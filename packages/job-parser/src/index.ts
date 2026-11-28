@@ -6,6 +6,7 @@ export type {
   JobParserConfig,
   JobParseResult,
   JobParseSource,
+  JobWorkMode,
   OpenRouterRequestConfig,
   ParsedJobFields,
 } from "./types.js";

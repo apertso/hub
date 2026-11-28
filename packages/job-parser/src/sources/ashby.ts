@@ -12,6 +12,7 @@ import {
   normalizeWhitespace,
 } from "../utils/text.js";
 import { parseAshbyJobTarget } from "../utils/url.js";
+import { workModeFromWorkplaceType } from "../utils/work-mode.js";
 
 const FETCH_TIMEOUT_MS = 15_000;
 const ASHBY_GRAPHQL_URL = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting";
@@ -20,6 +21,7 @@ const ASHBY_GRAPHQL_QUERY = `query ApiJobPosting($organizationHostedJobsPageName
     id
     title
     locationName
+    secondaryLocationNames
     workplaceType
     employmentType
     compensationTierSummary
@@ -62,6 +64,27 @@ function descriptionFromHtmlOrPlain(html: string, plain: string): string {
     }
   }
   return normalizedPlain;
+}
+
+/**
+ * The primary location followed by any extra ones. GraphQL returns `secondaryLocationNames`
+ * as strings; the public board API returns `secondaryLocations` as objects with a `location`.
+ */
+function readLocationNames(posting: Record<string, unknown>): string {
+  const secondary = [
+    ...(Array.isArray(posting.secondaryLocationNames) ? posting.secondaryLocationNames : []),
+    ...(Array.isArray(posting.secondaryLocations)
+      ? posting.secondaryLocations.map((item) => asRecord(item)?.location)
+      : []),
+  ];
+  const names = new Map<string, string>();
+  for (const value of [readString(posting, "locationName") || readString(posting, "location"), ...secondary]) {
+    const name = typeof value === "string" ? normalizeWhitespace(value) : "";
+    if (name && !names.has(name.toLowerCase())) {
+      names.set(name.toLowerCase(), name);
+    }
+  }
+  return [...names.values()].join(" / ");
 }
 
 function locationFromFields(location: string, workplaceType: string): string {
@@ -190,11 +213,9 @@ export async function fetchAshbyJob(url: string, signal?: AbortSignal): Promise<
     throw new JobParserError("ASHBY_DESCRIPTION_MISSING", "Ashby job description is missing or too short.");
   }
 
-  const location = locationFromFields(
-    readString(posting, "locationName") || readString(posting, "location"),
-    readString(posting, "workplaceType"),
-  );
+  const location = locationFromFields(readLocationNames(posting), readString(posting, "workplaceType"));
   const companyName = companyNameFromBoardSlug(target.boardToken) || extractCompanyFromText(text);
+  const workMode = workModeFromWorkplaceType(readString(posting, "workplaceType"));
 
   return {
     companyName,
@@ -202,6 +223,7 @@ export async function fetchAshbyJob(url: string, signal?: AbortSignal): Promise<
     salary: readString(posting, "compensationTierSummary") || extractSalaryFromText(text),
     location: location || extractLocationFromText(text),
     jobDescription: text,
+    ...(workMode ? { workMode } : {}),
     applicationQuestions: readQuestions(graphqlPosting),
     warnings: [],
   };

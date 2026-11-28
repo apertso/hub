@@ -5,6 +5,7 @@ export const JOB_PARSE_SOURCES = [
   "lever",
   "teamtailor",
   "ashby",
+  "smartrecruiters",
   "himalayas",
   "telegram",
   "jina",
@@ -25,12 +26,21 @@ export type ApplicationQuestion = {
   options: string[];
 };
 
+/** Workplace type as the ATS records it in a structured field. */
+export type JobWorkMode = "remote" | "hybrid" | "onsite";
+
 export type ParsedJobFields = {
   companyName: string;
   positionTitle: string;
   salary: string;
   location: string;
   jobDescription: string;
+  /**
+   * Present only for sources with a structured workplace-type field (Ashby, Lever,
+   * SmartRecruiters). The posting page often shows it outside the description, so the description
+   * alone may not state it.
+   */
+  workMode?: JobWorkMode;
   /** Present only for sources that expose the application form (Ashby, Greenhouse). */
   applicationQuestions?: ApplicationQuestion[];
   warnings: string[];

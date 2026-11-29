@@ -584,6 +584,49 @@ describe("parseJob", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a Greenhouse job embedded on a company career site", async () => {
+    const careerUrl = "https://toloka.ai/careers/info?jid=4909630101&gh_jid=4909630101";
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input) === "https://boards-api.greenhouse.io/v1/boards/toloka/jobs/4909630101?questions=true") {
+        return okJson({
+          title: "Freelance Forward Deployed AI Engineer",
+          company_name: "Toloka",
+          absolute_url: careerUrl,
+          location: { name: "European Union" },
+          content: "&lt;p&gt;Toloka builds training data for AI agents. We are looking for a Forward Deployed AI Engineer to ship evaluation pipelines with our clients.&lt;/p&gt;&lt;p&gt;You will design agent environments, write Python tooling, and work directly with research teams.&lt;/p&gt;",
+        });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(detectSpecificSource(careerUrl)).toBe("greenhouse");
+    const result = await parseJob(careerUrl);
+
+    expect(result.ok).toBe(true);
+    expect(result.source).toBe("greenhouse");
+    expect(result.companyName).toBe("Toloka");
+    expect(result.positionTitle).toBe("Freelance Forward Deployed AI Engineer");
+    expect(result.location).toBe("European Union");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a guessed Greenhouse board whose job belongs to another site", async () => {
+    const careerUrl = "https://careers.acme.com/open-roles?gh_jid=123456";
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input).startsWith("https://boards-api.greenhouse.io/v1/boards/acme/jobs/123456")) {
+        return okJson({ title: "Other", company_name: "Other", absolute_url: "https://other.example/jobs/123456", content: "x" });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(careerUrl);
+
+    expect(result.positionTitle).not.toBe("Other");
+    expect(result.warnings).toContain("greenhouse attempt failed: No Greenhouse board for careers.acme.com lists job 123456.");
+  });
+
   it("detects lever.co job URLs as the Lever source", () => {
     expect(isLeverUrl(LEVER_URL)).toBe(true);
     expect(isLeverUrl("https://jobs.eu.lever.co/binance/8a4660a3-28de-41e6-bcaf-ef404c481338")).toBe(true);

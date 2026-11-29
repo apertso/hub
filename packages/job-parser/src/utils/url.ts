@@ -1,8 +1,11 @@
 import { JobParserError, type JobParseSource } from "../types.js";
 
 export type GreenhouseJobTarget = {
-  boardToken: string;
+  /** Board tokens to try in order. Custom career sites carry no token, so it is guessed from the host. */
+  boardTokens: string[];
   jobId: string;
+  /** Set for custom career sites: the API answer must name a job on this host. */
+  careerSiteHost?: string;
 };
 
 export type LeverJobTarget = {
@@ -261,18 +264,39 @@ export function parseLeverJobTarget(url: string): LeverJobTarget | null {
   }
 }
 
+const GREENHOUSE_JOB_ID_PATTERN = /^\d+$/;
+const NON_BOARD_HOST_LABELS = new Set(["www", "careers", "career", "jobs", "job", "join", "work", "apply", "hiring"]);
+
+export function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/^www\./, "");
+}
+
+// Companies usually name their Greenhouse board after their domain (toloka.ai → "toloka").
+function boardTokensFromHost(hostname: string): string[] {
+  const labels = normalizeHostname(hostname).split(".").filter(Boolean);
+  const names = labels.slice(0, -1).filter((label) => !NON_BOARD_HOST_LABELS.has(label));
+  const tokens = names.reverse().flatMap((name) => [name, name.replace(/-/g, "")]);
+  return [...new Set(tokens)].filter((token) => /^[a-z0-9_-]+$/.test(token));
+}
+
 export function parseGreenhouseJobTarget(url: string): GreenhouseJobTarget | null {
   try {
     const parsed = new URL(url);
     if (!isGreenhouseHost(parsed.hostname)) {
-      return null;
+      // Career sites that embed a Greenhouse board link jobs with ?gh_jid=<job id>.
+      const jobId = parsed.searchParams.get("gh_jid")?.trim();
+      if (!jobId || !GREENHOUSE_JOB_ID_PATTERN.test(jobId)) {
+        return null;
+      }
+      const boardTokens = boardTokensFromHost(parsed.hostname);
+      return boardTokens.length ? { boardTokens, jobId, careerSiteHost: normalizeHostname(parsed.hostname) } : null;
     }
 
     const parts = parsed.pathname.split("/").filter(Boolean);
     const jobsIndex = parts.findIndex((part) => part.toLowerCase() === "jobs");
     if (jobsIndex > 0 && parts[jobsIndex + 1]) {
       return {
-        boardToken: parts[jobsIndex - 1],
+        boardTokens: [parts[jobsIndex - 1]],
         jobId: parts[jobsIndex + 1],
       };
     }
@@ -281,7 +305,7 @@ export function parseGreenhouseJobTarget(url: string): GreenhouseJobTarget | nul
       const boardToken = parsed.searchParams.get("for")?.trim();
       const jobId = parsed.searchParams.get("token")?.trim();
       if (boardToken && jobId) {
-        return { boardToken, jobId };
+        return { boardTokens: [boardToken], jobId };
       }
     }
   } catch {

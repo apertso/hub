@@ -345,7 +345,72 @@ export function telegramEmbedUrl(target: TelegramMessageTarget): string {
   return `https://t.me/${target.username}/${target.messageId}?embed=1`;
 }
 
+/** The kinds of LinkedIn post ids, as written in `urn:li:<kind>:<id>`. */
+const LINKEDIN_POST_KINDS: Record<string, LinkedInPostTarget["kind"]> = {
+  activity: "activity",
+  share: "share",
+  ugcpost: "ugcPost",
+};
+
+export type LinkedInPostTarget = {
+  kind: "activity" | "share" | "ugcPost";
+  id: string;
+};
+
+function postTargetFromPath(path: string): LinkedInPostTarget | null {
+  let decoded = path;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    // Keep the raw path; the URN may still be readable.
+  }
+
+  const urn = decoded.match(/\/feed\/update\/urn:li:(activity|share|ugcPost):(\d+)(?:[/?#]|$)/i);
+  // Public post pages end with `<kind>-<id>-<short hash>`, e.g. `…-hiring-share-7532031614256836609-R-YJ`.
+  const slug = urn ? null : decoded.match(/\/posts\/[^/?#]*?[-_](activity|share|ugcPost)-(\d{10,})(?:-[^/?#]*)?\/?(?:[?#]|$)/i);
+  const match = urn ?? slug;
+  const kind = match ? LINKEDIN_POST_KINDS[match[1].toLowerCase()] : undefined;
+  return kind && match ? { kind, id: match[2] } : null;
+}
+
+/**
+ * Reads the post a LinkedIn post URL points at: `/posts/<slug>`, `/feed/update/urn:li:…`,
+ * the embed form, or a sign-in redirect that carries one of them. Query parameters such as
+ * `highlightedUpdateUrn` name a reshare or comment, not the post, so they are ignored.
+ */
+export function parseLinkedInPostTarget(url: string): LinkedInPostTarget | null {
+  try {
+    const parsed = new URL(url.trim());
+    if (!isLinkedInHost(parsed.hostname) || extractLinkedInJobId(url)) {
+      return null;
+    }
+
+    const direct = postTargetFromPath(parsed.pathname);
+    if (direct) {
+      return direct;
+    }
+
+    const redirect = parsed.searchParams.get("session_redirect");
+    if (!redirect) {
+      return null;
+    }
+    const nested = new URL(redirect, "https://www.linkedin.com");
+    return isLinkedInHost(nested.hostname) ? postTargetFromPath(nested.pathname) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The canonical, publicly readable URL of a LinkedIn post. */
+export function linkedInPostUrl(target: LinkedInPostTarget): string {
+  return `https://www.linkedin.com/feed/update/urn:li:${target.kind}:${target.id}`;
+}
+
 export function detectSpecificSource(url: string): Exclude<JobParseSource, "jina" | "direct"> | null {
+  if (parseLinkedInPostTarget(url)) {
+    return "linkedin_post";
+  }
+
   if (isLinkedInUrl(url)) {
     return "linkedin";
   }
@@ -408,13 +473,17 @@ export function normalizeJobUrl(rawUrl: string): string {
 
   if (isLinkedInHost(parsed.hostname)) {
     const jobId = extractLinkedInJobId(trimmed);
-    if (!jobId) {
-      throw new JobParserError(
-        "LINKEDIN_JOB_ID_NOT_FOUND",
-        "Please paste a LinkedIn job URL in this format: https://www.linkedin.com/jobs/view/<jobId>.",
-      );
+    if (jobId) {
+      return `https://www.linkedin.com/jobs/view/${jobId}`;
     }
-    return `https://www.linkedin.com/jobs/view/${jobId}`;
+    const post = parseLinkedInPostTarget(trimmed);
+    if (post) {
+      return linkedInPostUrl(post);
+    }
+    throw new JobParserError(
+      "LINKEDIN_JOB_ID_NOT_FOUND",
+      "Please paste a LinkedIn job URL (https://www.linkedin.com/jobs/view/<jobId>) or a LinkedIn post URL.",
+    );
   }
 
   parsed.hash = "";

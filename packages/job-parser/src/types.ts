@@ -8,6 +8,7 @@ export const JOB_PARSE_SOURCES = [
   "smartrecruiters",
   "himalayas",
   "telegram",
+  "linkedin_post",
   "jina",
   "direct",
 ] as const;

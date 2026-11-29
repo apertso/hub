@@ -10,6 +10,7 @@ import { fetchAshbyJob } from "./sources/ashby.js";
 import { fetchSmartRecruitersJob } from "./sources/smartrecruiters.js";
 import { fetchHimalayasJob } from "./sources/himalayas.js";
 import { fetchTelegramJob } from "./sources/telegram.js";
+import { fetchLinkedInPostJob } from "./sources/linkedin-post.js";
 import {
   JobParserError,
   type JobParseOptions,
@@ -42,6 +43,8 @@ type PartialCandidate = AttemptOrigin & {
   validationWarnings: string[];
   missingFields: string[];
 };
+
+const POST_SOURCES: ReadonlySet<JobParseSource> = new Set(["telegram", "linkedin_post"]);
 
 function stringifyError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -191,6 +194,13 @@ function buildAttempts(url: string, signal?: AbortSignal): ParseAttempt[] {
     });
   }
 
+  if (specificSource === "linkedin_post") {
+    attempts.push({
+      source: "linkedin_post",
+      run: () => fetchLinkedInPostJob(url, signal),
+    });
+  }
+
   attempts.push({
     source: "jina",
     run: async () => extractJobFieldsWithOpenRouter(await fetchJinaText(url, signal), signal),
@@ -290,9 +300,10 @@ export async function parseJob(url: string, { signal }: JobParseOptions = {}): P
       }
 
       const missingFields = missingCoreFields(fields);
-      // A Telegram embed is the post itself. Later generic fetches only see the
-      // public page shell, so a real message should not be replaced by that shell.
-      if (missingFields.length === 0 || source === "telegram") {
+      // A Telegram embed or LinkedIn post is the post itself. A post often names no
+      // company, and later generic fetches only add page chrome and comments, so a
+      // real post should not be replaced by them.
+      if (missingFields.length === 0 || POST_SOURCES.has(source)) {
         return buildSuccessResult(normalizedUrl, attempt, fields, [
           ...fields.warnings,
           ...validation.warnings,

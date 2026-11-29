@@ -10,6 +10,8 @@ import {
   isTeamtailorUrl,
   parseHimalayasJobTarget,
   parseSmartRecruitersJobTarget,
+  normalizeJobUrl,
+  parseLinkedInPostTarget,
   parseTelegramMessageTarget,
 } from "../src/utils/url.js";
 
@@ -309,6 +311,7 @@ describe("parseJob", () => {
       "smartrecruiters",
       "himalayas",
       "telegram",
+      "linkedin_post",
       "jina",
       "direct",
     ]);
@@ -318,6 +321,7 @@ describe("parseJob", () => {
     expect(isJobParseSource("smartrecruiters")).toBe(true);
     expect(isJobParseSource("himalayas")).toBe(true);
     expect(isJobParseSource("telegram")).toBe(true);
+    expect(isJobParseSource("linkedin_post")).toBe(true);
     expect(isJobParseSource("manual")).toBe(false);
     expect(isJobParseSource(null)).toBe(false);
   });
@@ -2356,6 +2360,122 @@ ${LONG_DESCRIPTION}`, "text/plain; charset=utf-8");
     expect(result.location).toBe("Limassol / Remote");
     expect(result.salary).toBe("€70,000-€90,000");
     expect(result.warnings).not.toContain("Company name was not found.");
+  });
+
+  describe("LinkedIn posts", () => {
+    const SHARE_URL = "https://www.linkedin.com/posts/jane-doe-1a2b3c_hiring-remotejobs-share-7532031614256836609-R-YJ/"
+      + "?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7532710644505284608&utm_source=share&rcm=ACoAAA";
+    const SHARE_FEED_URL = "https://www.linkedin.com/feed/update/urn:li:share:7532031614256836609";
+    const POST_TEXT = [
+      "🚀 Hiring | Senior Angular Developer",
+      "",
+      "📍 Work Mode: 100% Remote",
+      "💼 Engagement: Contract",
+      "",
+      "Must-have skills:",
+      "• Angular & TypeScript",
+      "• RxJS and Nx monorepos",
+      "",
+      "You will build and maintain large frontend applications, review code and help the team upgrade framework versions.",
+      "",
+      "#AngularDeveloper #RemoteJobs",
+    ].join("\n");
+
+    function postPage(body: string, comments: string[] = []): string {
+      const posting = {
+        "@context": "http://schema.org",
+        "@type": "SocialMediaPosting",
+        headline: body.split("\n")[0],
+        articleBody: body,
+        comment: comments.map((text) => ({ "@type": "Comment", text })),
+        author: { "@type": "Person", name: "Jane Doe" },
+      };
+      return `<html><head><script type="application/ld+json">${JSON.stringify(posting)}</script></head>`
+        + `<body><p data-test-id="main-feed-activity-card__commentary">${body}</p>`
+        + comments.map((text) => `<p class="comment">${text}</p>`).join("")
+        + "</body></html>";
+    }
+
+    it("reads every post URL form and ignores the reshare and tracking parameters", () => {
+      const share = { kind: "share", id: "7532031614256836609" };
+      expect(parseLinkedInPostTarget(SHARE_URL)).toEqual(share);
+      expect(parseLinkedInPostTarget("https://in.linkedin.com/posts/jane_hiring-activity-7532031616962138112-qmIX"))
+        .toEqual({ kind: "activity", id: "7532031616962138112" });
+      expect(parseLinkedInPostTarget("https://www.linkedin.com/posts/acme_jobs-ugcPost-7401234567890123456-AbCd"))
+        .toEqual({ kind: "ugcPost", id: "7401234567890123456" });
+      expect(parseLinkedInPostTarget(`${SHARE_FEED_URL}/`)).toEqual(share);
+      expect(parseLinkedInPostTarget("https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A7532031614256836609/"))
+        .toEqual(share);
+      expect(parseLinkedInPostTarget("https://www.linkedin.com/embed/feed/update/urn:li:share:7532031614256836609"))
+        .toEqual(share);
+      expect(parseLinkedInPostTarget(
+        `https://www.linkedin.com/signup/cold-join?session_redirect=${encodeURIComponent(SHARE_FEED_URL)}`,
+      )).toEqual(share);
+
+      expect(parseLinkedInPostTarget("https://www.linkedin.com/in/jane-doe-1a2b3c/")).toBeNull();
+      expect(parseLinkedInPostTarget("https://www.linkedin.com/jobs/view/4402429247/")).toBeNull();
+      expect(parseLinkedInPostTarget("https://example.com/posts/hiring-share-7532031614256836609-R-YJ")).toBeNull();
+
+      expect(normalizeJobUrl(SHARE_URL)).toBe(SHARE_FEED_URL);
+      expect(detectSpecificSource(SHARE_URL)).toBe("linkedin_post");
+      expect(detectSpecificSource("https://www.linkedin.com/jobs/view/4402429247/")).toBe("linkedin");
+    });
+
+    it("parses the post text, not its comments, and keeps it when the post names no company", async () => {
+      initializeJobParser({ openRouterApiKey: "test-openrouter-key" });
+      const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        if (url === SHARE_FEED_URL) {
+          return okResponse(postPage(POST_TEXT, ["Interested", "My current salary is 25 LPA"]));
+        }
+        if (url === OPENROUTER_URL) {
+          const body = JSON.parse(init?.body as string) as { messages: Array<{ content: string }> };
+          expect(body.messages[1]?.content).toContain("Senior Angular Developer");
+          expect(body.messages[1]?.content).not.toContain("25 LPA");
+          return openRouterResponse({
+            companyName: "",
+            positionTitle: "Senior Angular Developer",
+            salary: "",
+            location: "Remote",
+            jobDescription: "Senior Angular Developer, remote.",
+            warnings: ["The post does not name the hiring company."],
+          });
+        }
+        return new Response("", { status: 404 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const result = await parseJob(SHARE_URL);
+
+      expect(result.ok).toBe(true);
+      expect(result.source).toBe("linkedin_post");
+      expect(result.url).toBe(SHARE_FEED_URL);
+      expect(result.companyName).toBe("");
+      expect(result.positionTitle).toBe("Senior Angular Developer");
+      expect(result.location).toBe("Remote");
+      expect(result.jobDescription).toBe(POST_TEXT);
+      expect(result.warnings).toContain("Company name was not found.");
+      expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([SHARE_FEED_URL, OPENROUTER_URL]);
+    });
+
+    it("keeps the post text when the job fields cannot be read", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => okResponse(postPage(POST_TEXT))));
+
+      const result = await parseJob(SHARE_URL);
+
+      expect(result.ok).toBe(true);
+      expect(result.source).toBe("linkedin_post");
+      expect(result.jobDescription).toBe(POST_TEXT);
+      expect(result.warnings.some((warning) => warning.startsWith("Job fields could not be read from the LinkedIn post:")))
+        .toBe(true);
+    });
+
+    it("rejects a LinkedIn URL that is neither a job nor a post", async () => {
+      const result = await parseJob("https://www.linkedin.com/in/jane-doe-1a2b3c/");
+
+      expect(result.ok).toBe(false);
+      expect(result.errorCode).toBe("LINKEDIN_JOB_ID_NOT_FOUND");
+    });
   });
 
   it("returns an error result for invalid URLs", async () => {

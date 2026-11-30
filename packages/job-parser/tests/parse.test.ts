@@ -1544,6 +1544,111 @@ ${LONG_DESCRIPTION}`, "text/plain; charset=utf-8");
     expect(result.warnings.some((warning) => warning.includes("jina attempt failed"))).toBe(true);
   });
 
+  it("sends a remote JobPosting's applicant locations to the model instead of the office address", async () => {
+    initializeJobParser({ openRouterApiKey: "test-openrouter-key" });
+    const jobUrl = "https://example.com/careers/full-stack-developer";
+    const posting = JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "JobPosting",
+      title: "Full-Stack JavaScript Developer",
+      hiringOrganization: { name: "Example Labs" },
+      jobLocationType: "TELECOMMUTE",
+      jobLocation: {
+        "@type": "Place",
+        address: { "@type": "PostalAddress", addressLocality: "Karachi", addressRegion: "Sindh", addressCountry: "PK" },
+      },
+      applicantLocationRequirements: { "@type": "Country", name: "Worldwide" },
+      description: `<p>${LONG_DESCRIPTION.replace(/\n/g, " ")}</p>`,
+    });
+    const fetchMock = vi.fn(async (input: unknown, _init?: RequestInit) => {
+      const url = String(input);
+      if (url === `https://r.jina.ai/${jobUrl}`) {
+        return new Response("", { status: 429 });
+      }
+      if (url === jobUrl) {
+        return okResponse(`<html><head><script type="application/ld+json">${posting}</script></head><body></body></html>`);
+      }
+      if (url === OPENROUTER_URL) {
+        return openRouterResponse({
+          companyName: "Example Labs",
+          positionTitle: "Full-Stack JavaScript Developer",
+          location: "Worldwide (Remote)",
+          jobDescription: LONG_DESCRIPTION,
+          warnings: [],
+        });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await parseJob(jobUrl);
+
+    expect(result.ok).toBe(true);
+    expect(result.source).toBe("direct");
+    const openRouterCall = fetchMock.mock.calls.find(([input]) => String(input) === OPENROUTER_URL);
+    const prompt = (JSON.parse(openRouterCall?.[1]?.body as string) as { messages: Array<{ content: string }> })
+      .messages[1]?.content;
+    expect(prompt).toContain("Location: Worldwide (Remote)");
+    expect(prompt).not.toContain("Karachi");
+  });
+
+  it.each([
+    ["en", "Currently closed\nThis position is not currently open. Explore the role below.", "This position is not currently open."],
+    ["uk", "Вакансія більше не активна.\nМи шукаємо інженера.", "Вакансія більше не активна"],
+    ["ja", "この求人の募集は終了しました。\n私たちは動画配信サービスを開発しています。", "この求人の募集は終了しました"],
+  ])("reports the page's own closed notice (%s)", async (_language, notice, quoted) => {
+    initializeJobParser({ openRouterApiKey: "test-openrouter-key" });
+    const jobUrl = "https://example.com/careers/closed-role";
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url === `https://r.jina.ai/${jobUrl}`) {
+        return okResponse(`${notice}\n${LONG_DESCRIPTION}`, "text/plain");
+      }
+      if (url === OPENROUTER_URL) {
+        return openRouterResponse({
+          companyName: "Example Labs",
+          positionTitle: "Frontend Engineer",
+          jobDescription: LONG_DESCRIPTION,
+          closedNotice: quoted,
+          warnings: [],
+        });
+      }
+      return new Response("", { status: 404 });
+    }));
+
+    const result = await parseJob(jobUrl);
+
+    expect(result.ok).toBe(true);
+    expect(result.closedNotice).toBe(quoted.replace(/[。.]$/u, ""));
+  });
+
+  it("ignores a closed notice the page does not contain", async () => {
+    initializeJobParser({ openRouterApiKey: "test-openrouter-key" });
+    const jobUrl = "https://example.com/careers/open-role";
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url === `https://r.jina.ai/${jobUrl}`) {
+        return okResponse(`Engineering · Closed\nFrontend Engineer\n${LONG_DESCRIPTION}`, "text/plain");
+      }
+      if (url === OPENROUTER_URL) {
+        return openRouterResponse({
+          companyName: "Example Labs",
+          positionTitle: "Frontend Engineer",
+          jobDescription: LONG_DESCRIPTION,
+          closedNotice: "This role is closed.",
+          warnings: [],
+        });
+      }
+      return new Response("", { status: 404 });
+    }));
+
+    const result = await parseJob(jobUrl);
+
+    expect(result.ok).toBe(true);
+    expect(result.closedNotice).toBeUndefined();
+    expect(result.warnings.some((warning) => warning.includes("treated as open"))).toBe(true);
+  });
+
   it("keeps the vacancy after an employment type label in direct HTML", async () => {
     initializeJobParser({ openRouterApiKey: "test-openrouter-key" });
     const jobUrl = "https://jobs.techtree.dev/job/example?tp=example";

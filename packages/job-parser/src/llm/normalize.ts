@@ -136,12 +136,37 @@ export function normalizeOpenRouterJobFields(payload: unknown, rawText: string):
     warnings.push(INCOMPLETE_DESCRIPTION_WARNING);
   }
 
+  const closedNotice = readClosedNotice(record, rawText, warnings);
+
   return {
     companyName: readString(record, ["companyName", "company", "company_name", "employer"]),
     positionTitle: readString(record, ["positionTitle", "title", "position_title", "jobTitle", "job_title", "role"]),
     salary: readString(record, ["salary", "compensation", "pay", "baseSalary", "base_salary", "salaryRange", "salary_range"]),
     location: readString(record, ["location", "jobLocation", "job_location", "workLocation", "work_location"]),
     jobDescription: description.value,
+    ...(closedNotice ? { closedNotice } : {}),
     warnings: [...new Set(warnings)],
   };
+}
+
+const UNVERIFIED_CLOSED_NOTICE_WARNING =
+  "OpenRouter reported a closed posting, but its quote is not in the source text; the posting is treated as open.";
+
+/**
+ * Consumers drop a closed posting, so the model's claim must point at words the page
+ * really contains. Matching the quote instead of a word list keeps this language-neutral.
+ */
+function readClosedNotice(record: Record<string, unknown>, rawText: string, warnings: string[]): string {
+  const notice = readString(record, ["closedNotice", "closed_notice"])
+    .replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "");
+  if (!notice) {
+    return "";
+  }
+
+  if (!normalizeForCoverage(rawText).includes(normalizeForCoverage(notice))) {
+    warnings.push(UNVERIFIED_CLOSED_NOTICE_WARNING);
+    return "";
+  }
+
+  return notice;
 }

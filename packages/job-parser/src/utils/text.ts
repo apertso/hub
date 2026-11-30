@@ -404,6 +404,32 @@ function extractJobLocation(value: unknown): string {
   return uniqueJoin(parts);
 }
 
+export function isTelecommutePosting(posting: Record<string, unknown>): boolean {
+  const value = posting.jobLocationType;
+  const values = Array.isArray(value) ? value : [value];
+  // schema.org enumeration token, either bare or as a schema.org URL.
+  return values.some((entry) => typeof entry === "string" && /telecommute/i.test(entry));
+}
+
+/**
+ * A remote JobPosting often keeps the employer's office in jobLocation, so its address says
+ * nothing about where the work may be done. For those, report the remote status and the
+ * applicant locations instead.
+ */
+export function extractJobPostingLocation(posting: Record<string, unknown> | null | undefined): string {
+  if (!posting) {
+    return "";
+  }
+
+  if (isTelecommutePosting(posting)) {
+    const applicantLocations = extractJobLocation(posting.applicantLocationRequirements);
+    // Place first, work mode in parentheses, as in "Berlin (Remote)".
+    return applicantLocations ? `${applicantLocations} (Remote)` : "Remote";
+  }
+
+  return extractJobLocation(posting.jobLocation ?? posting.applicantLocationRequirements);
+}
+
 function extractQuantitativeSalary(value: Record<string, unknown>, currency: string): string {
   const unit = readScalarText(value.unitText);
   const min = readScalarText(value.minValue);
@@ -486,7 +512,7 @@ function extractJobPostingText(html: string): string {
 
   const title = typeof best.title === "string" ? normalizeWhitespace(best.title) : "";
   const company = extractOrganizationName(best.hiringOrganization);
-  const location = extractJobLocation(best.jobLocation ?? best.applicantLocationRequirements);
+  const location = extractJobPostingLocation(best);
   const salary = extractJobSalary(best.baseSalary ?? best.estimatedSalary);
   const lines = [
     title ? `Title: ${title}` : "",
@@ -655,9 +681,7 @@ export function extractCompanyRoleFromHtml(html: string): HtmlJobMetadata {
   const structuredJob = selectBestJobPosting(html);
   const structuredTitle = readScalarText(structuredJob?.title);
   const structuredCompany = extractOrganizationName(structuredJob?.hiringOrganization);
-  const structuredLocation = extractJobLocation(
-    structuredJob?.jobLocation ?? structuredJob?.applicantLocationRequirements,
-  );
+  const structuredLocation = extractJobPostingLocation(structuredJob);
   const structuredSalary = extractJobSalary(structuredJob?.baseSalary ?? structuredJob?.estimatedSalary);
   const topCardRole = normalizeWhitespace($(".topcard__title, .top-card-layout__title").first().text());
   const topCardCompany = normalizeWhitespace($(".topcard__org-name-link").first().text());

@@ -93,6 +93,7 @@ function buildSuccessResult(
     jobDescription: fields.jobDescription,
     ...(fields.workMode ? { workMode: fields.workMode } : {}),
     ...(fields.applicationQuestions?.length ? { applicationQuestions: fields.applicationQuestions } : {}),
+    ...(fields.closedNotice ? { closedNotice: fields.closedNotice } : {}),
     warnings: [...new Set(origin.browser ? ["Jina rendered the vacancy in a browser.", ...warnings] : warnings)],
   };
 }

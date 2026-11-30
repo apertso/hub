@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initializeJobParser, parseJob } from "../src/index.js";
 import { resetJobParserForTests } from "../src/parse.js";
-import { sanitizeVacancyText, stripJinaEnvelope } from "../src/utils/text.js";
+import { extractJobPostingLocation, sanitizeVacancyText, stripJinaEnvelope } from "../src/utils/text.js";
 
 const source = readFileSync(new URL("./fixtures/wisebits.txt", import.meta.url), "utf8");
 const description = stripJinaEnvelope(source);
@@ -69,5 +69,24 @@ describe("vacancy text coverage", () => {
     const text = lines.join("\n");
     expect(sanitizeVacancyText(text)).toBe(text);
     expect(sanitizeVacancyText(lines.join(" "))).toContain(lines[0]);
+  });
+});
+
+describe("JobPosting location", () => {
+  const office = {
+    "@type": "Place",
+    address: { "@type": "PostalAddress", addressLocality: "Karachi", addressRegion: "Sindh", addressCountry: "PK" },
+  };
+
+  it.each([
+    ["applicant countries", { jobLocationType: "TELECOMMUTE", jobLocation: office, applicantLocationRequirements: [
+      { "@type": "Country", name: "Germany" },
+      { "@type": "Country", name: "Poland" },
+    ] }, "Germany, Poland (Remote)"],
+    ["a schema.org URL and no applicant locations", { jobLocationType: ["https://schema.org/TELECOMMUTE"], jobLocation: office }, "Remote"],
+    ["an on-site posting", { jobLocation: office }, "Karachi, Sindh, PK"],
+    ["only applicant locations", { applicantLocationRequirements: { "@type": "Country", name: "Србија" } }, "Србија"],
+  ])("reads %s", (_case, posting, expected) => {
+    expect(extractJobPostingLocation(posting)).toBe(expected);
   });
 });

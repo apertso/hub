@@ -44,6 +44,12 @@ export type ParsedJobFields = {
   workMode?: JobWorkMode;
   /** Present only for sources that expose the application form (Ashby, Greenhouse). */
   applicationQuestions?: ApplicationQuestion[];
+  /**
+   * The page's own statement that this posting no longer accepts applications, quoted
+   * verbatim from the fetched text. Present only when the page says so; many closed postings
+   * still return HTTP 200 with the full description.
+   */
+  closedNotice?: string;
   warnings: string[];
 };
 

@@ -5,9 +5,11 @@ import {
   htmlFragmentToText,
   extractCompanyFromText,
   extractCompanyRoleFromHtml,
+  extractJobPostingLocation,
   extractLocationFromText,
   extractSalaryFromText,
   extractTitleFromText,
+  isTelecommutePosting,
   isVacancyTextTooShort,
   normalizeWhitespace,
 } from "../utils/text.js";
@@ -139,6 +141,16 @@ function readLocationParts(value: unknown): string[] {
 
 function readJobLocation(value: unknown): string {
   return [...new Set(readLocationParts(value))].join(" / ");
+}
+
+function readPostingLocation(posting: Record<string, unknown> | null): string {
+  if (!posting) {
+    return "";
+  }
+  // A remote posting's jobLocation is usually the office, not where the work is done.
+  return isTelecommutePosting(posting)
+    ? extractJobPostingLocation(posting)
+    : readJobLocation(posting.jobLocation ?? posting.applicantLocationRequirements);
 }
 
 function readSalary(payload: Record<string, unknown>): string {
@@ -278,7 +290,7 @@ export async function fetchTeamtailorJob(url: string, signal?: AbortSignal): Pro
     || extractTitleFromText(jobDescription);
 
   const location = readDomLocations($)
-    || readJobLocation(posting?.jobLocation ?? posting?.applicantLocationRequirements)
+    || readPostingLocation(posting)
     || metadata.location
     || extractLocationFromText(jobDescription);
 
